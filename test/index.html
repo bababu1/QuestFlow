@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>인터랙티브 퀘스트 포트폴리오 (Firebase)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap');
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #1a202c;
+            color: #e2e8f0;
+            overflow: hidden;
+            user-select: none;
+        }
+        .view { display: none; }
+        .view.active { display: block; }
+
+        #quest-map-view {
+            display: flex;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #quest-map-container {
+            flex-grow: 1;
+            position: relative;
+        }
+
+        #quest-map {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+            background-image: radial-gradient(#374151 1px, transparent 0);
+            background-size: 40px 40px;
+        }
+        .quest-node, .image-node {
+            background-color: #2d3748;
+            border: 2px solid #4a5568;
+            transition: all 0.2s ease;
+            position: absolute;
+            z-index: 10;
+            cursor: grab;
+        }
+        .image-node {
+            padding: 0.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .image-node img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            pointer-events: none;
+        }
+        .image-placeholder-btn {
+            font-size: 3rem;
+            color: #6b7280;
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+        .image-placeholder-btn:hover {
+            color: #9ca3af;
+        }
+        .quest-node.selected {
+            border-color: #3b82f6;
+            box-shadow: 0 0 20px rgba(59, 130, 246, 0.7);
+        }
+        .quest-node:active, .image-node:active {
+            cursor: grabbing;
+        }
+        #connector-svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 1;
+        }
+        .connector-line {
+            stroke: #6b7280;
+            stroke-width: 3;
+            transition: all 0.2s;
+            pointer-events: all;
+            marker-end: url(#arrowhead);
+        }
+        .connector-line:hover {
+            stroke: #ef4444;
+            marker-end: url(#arrowhead-hover);
+        }
+        #directory-tree-panel {
+            width: 300px;
+            min-width: 200px;
+            max-width: 500px;
+            height: 100vh;
+            background-color: #2d3748;
+            padding: 1rem;
+            overflow-y: auto;
+            resize: horizontal;
+        }
+        #panel-resizer {
+            width: 5px;
+            height: 100vh;
+            background-color: #4a5568;
+            cursor: col-resize;
+        }
+        .tree-item {
+            display: flex;
+            align-items: center;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .tree-item:hover {
+            background-color: #4a5568;
+        }
+        .tree-item.active {
+            background-color: #3b82f6;
+            color: white;
+        }
+        .modal { transition: opacity 0.3s ease; }
+        .modal-content { transition: transform 0.3s ease; }
+        .tab-button.active {
+            border-color: #63b3ed;
+            color: #63b3ed;
+            background-color: #4a5568;
+        }
+        .node-controls {
+            position: absolute;
+            top: -8px;
+            right: -8px;
+            display: none;
+            gap: 4px;
+        }
+        .quest-node:hover .node-controls, .image-node:hover .node-controls {
+            display: flex;
+        }
+        .node-btn {
+            background-color: #4a5568;
+            color: white;
+            border-radius: 9999px;
+            width: 24px;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            border: 1px solid #2d3748;
+            transition: background-color 0.2s, transform 0.2s;
+        }
+        .node-btn:hover {
+            transform: scale(1.1);
+        }
+    </style>
+</head>
+<body>
+    <!-- Project List View -->
+    <div id="project-list-view" class="view active w-full h-screen flex flex-col items-center justify-center p-8">
+        <div class="w-full max-w-2xl">
+            <h1 class="text-4xl font-bold text-center mb-8">프로젝트 선택</h1>
+            <div class="bg-gray-800 rounded-lg shadow-xl p-6 mb-8">
+                <h2 class="text-2xl font-semibold mb-4">새 프로젝트 생성</h2>
+                <div class="flex gap-4">
+                    <input type="text" id="new-project-name" class="flex-grow bg-gray-900 text-white rounded-md px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="프로젝트 이름을 입력하세요...">
+                    <button id="create-project-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-transform transform hover:scale-105">생성</button>
+                </div>
+            </div>
+            <div class="bg-gray-800 rounded-lg shadow-xl p-6">
+                 <h2 class="text-2xl font-semibold mb-4">기존 프로젝트</h2>
+                 <ul id="project-list" class="space-y-3"></ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quest Map View -->
+    <div id="quest-map-view" class="view hidden">
+        <div id="quest-map-container">
+            <div id="back-to-projects" class="fixed top-4 left-4 z-20 breadcrumb-link text-white font-bold text-lg cursor-pointer hover:text-blue-400">
+                &lt; 프로젝트 목록
+            </div>
+            <div id="loading-indicator" class="fixed top-4 right-4 z-20 text-white items-center hidden">
+                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                <span>로딩 중...</span>
+            </div>
+            <div id="quest-map">
+                <svg id="connector-svg">
+                    <defs>
+                        <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="strokeWidth" markerWidth="8" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280" style="transition: fill 0.2s;"></path></marker>
+                        <marker id="arrowhead-hover" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="strokeWidth" markerWidth="8" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#ef4444" style="transition: fill 0.2s;"></path></marker>
+                    </defs>
+                </svg>
+            </div>
+            <div id="context-menu" class="hidden fixed bg-gray-700 text-white rounded-md shadow-lg py-1 z-50">
+                <ul>
+                    <li id="context-create-chapter" class="px-4 py-2 hover:bg-gray-600 cursor-pointer">챕터 생성</li>
+                    <li id="context-add-image" class="px-4 py-2 hover:bg-gray-600 cursor-pointer">이미지 추가</li>
+                </ul>
+            </div>
+        </div>
+        <div id="panel-resizer"></div>
+        <div id="directory-tree-panel">
+            <h2 id="project-title-in-tree" class="text-xl font-bold mb-4 pb-2 border-b border-gray-600 cursor-pointer"></h2>
+            <ul id="directory-tree"></ul>
+        </div>
+    </div>
+    
+    <!-- Modals -->
+    <div id="modal-template" class="modal fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-gray-800 text-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col transform scale-95">
+            <div class="flex justify-between items-center p-4 border-b border-gray-700">
+                <input type="text" id="modal-title" class="text-2xl font-bold bg-transparent w-full focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-2" value="퀘스트 제목">
+                <button class="close-modal text-gray-400 hover:text-white text-3xl ml-4">&times;</button>
+            </div>
+            <div class="p-6 overflow-y-auto">
+                <div class="border-b border-gray-700 mb-4">
+                    <nav class="flex space-x-4" aria-label="Tabs">
+                        <button class="tab-button active py-2 px-4 text-sm font-medium rounded-t-md" data-tab="qdd">QDD</button>
+                        <button class="tab-button py-2 px-4 text-sm font-medium rounded-t-md" data-tab="intent">기획 의도</button>
+                        <button class="tab-button py-2 px-4 text-sm font-medium rounded-t-md" data-tab="scenario">시나리오</button>
+                    </nav>
+                </div>
+                <div class="tab-content" id="qdd-content">
+                    <textarea class="w-full h-64 bg-gray-900 rounded p-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Quest Design Document 내용을 입력하세요..."></textarea>
+                </div>
+                <div class="tab-content hidden" id="intent-content">
+                    <textarea class="w-full h-64 bg-gray-900 rounded p-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="기획 의도를 입력하세요..."></textarea>
+                </div>
+                <div class="tab-content hidden" id="scenario-content">
+                    <textarea class="w-full h-64 bg-gray-900 rounded p-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="시나리오(대사 등)를 입력하세요..."></textarea>
+                </div>
+            </div>
+            <div class="p-4 border-t border-gray-700 mt-auto flex justify-end gap-3">
+                <button id="delete-node-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg">삭제</button>
+                <button id="save-modal-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg">저장</button>
+            </div>
+        </div>
+    </div>
+    <div id="custom-confirm" class="modal fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-gray-800 rounded-lg shadow-xl p-6 w-full max-w-sm text-center">
+            <p id="confirm-message" class="text-lg mb-4"></p>
+            <div class="flex justify-center gap-4">
+                <button id="confirm-yes" class="bg-red-600 hover:bg-red-700 font-bold py-2 px-4 rounded-lg">예</button>
+                <button id="confirm-no" class="bg-gray-600 hover:bg-gray-700 font-bold py-2 px-4 rounded-lg">아니요</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- 로컬 데이터베이스 및 전역 변수 ---
+        let localData = {
+            projects: {}, // { [projectId]: { id, name, createdAt, nodes: {}, connections: [] } }
+        };
+
+        let currentProjectId = null, currentProjectName = null;
+        let allProjectNodes = {}, allProjectConnections = []; // 현재 로드된 프로젝트의 데이터
+        
+        let visibleNodes = [];
+        let currentParentId = 'root';
+        let selectedNodeId = null;
+        let menuTargetX = 0, menuTargetY = 0;
+        let longPressTimer = null;
+        const LONG_PRESS_DURATION = 500;
+        
+        const questMap = document.getElementById('quest-map');
+        const connectorSvg = document.getElementById('connector-svg');
+        const loadingIndicator = document.getElementById('loading-indicator');
+
+        // --- 뷰 전환 ---
+        function showView(viewId) {
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active', 'flex'));
+            const view = document.getElementById(viewId);
+            view.classList.add('active');
+            if(viewId === 'quest-map-view') view.classList.add('flex');
+        }
+        
+        // --- Custom Confirm Modal ---
+        const customConfirmModal = document.getElementById('custom-confirm');
+        const confirmYesBtn = document.getElementById('confirm-yes');
+        const confirmNoBtn = document.getElementById('confirm-no');
+        let confirmCallback = null;
+
+        function showConfirm(message, callback) {
+            document.getElementById('confirm-message').textContent = message;
+            confirmCallback = callback;
+            customConfirmModal.classList.remove('hidden');
+        }
+
+        function hideConfirm() {
+            customConfirmModal.classList.add('hidden');
+            confirmCallback = null;
+        }
+
+        confirmYesBtn.addEventListener('click', () => { if (confirmCallback) { confirmCallback(); } hideConfirm(); });
+        confirmNoBtn.addEventListener('click', hideConfirm);
+
+        // --- 프로젝트 관리 ---
+        function renderProjectList() {
+            const projectList = document.getElementById('project-list');
+            projectList.innerHTML = '';
+            const projects = Object.values(localData.projects);
+
+            if (projects.length === 0) {
+                projectList.innerHTML = '<li class="text-gray-500">생성된 프로젝트가 없습니다.</li>';
+                return;
+            }
+
+            projects.forEach(project => {
+                const li = document.createElement('li');
+                li.className = 'flex items-center justify-between bg-gray-700 p-3 rounded-lg';
+                const nameSpan = document.createElement('span');
+                nameSpan.textContent = project.name;
+                nameSpan.className = 'font-semibold cursor-pointer hover:text-blue-400';
+                nameSpan.onclick = () => loadProject(project.id, project.name);
+                const controlsDiv = document.createElement('div');
+                controlsDiv.className = 'flex gap-2';
+                const editBtn = document.createElement('button');
+                editBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>`;
+                editBtn.className = 'text-gray-400 hover:text-blue-400';
+                editBtn.onclick = () => {
+                    const newName = prompt('새로운 프로젝트 이름을 입력하세요:', project.name);
+                    if (newName && newName.trim() !== '') {
+                        localData.projects[project.id].name = newName.trim();
+                        renderProjectList();
+                    }
+                };
+                const deleteBtn = document.createElement('button');
+                deleteBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+                deleteBtn.className = 'text-gray-400 hover:text-red-500';
+                deleteBtn.onclick = () => {
+                    showConfirm(`'${project.name}' 프로젝트를 삭제하시겠습니까?`, () => deleteProject(project.id));
+                };
+                controlsDiv.appendChild(editBtn); controlsDiv.appendChild(deleteBtn);
+                li.appendChild(nameSpan); li.appendChild(controlsDiv);
+                projectList.appendChild(li);
+            });
+        }
+
+        function showProjectListView() {
+            currentProjectId = null;
+            currentProjectName = null;
+            allProjectNodes = {};
+            allProjectConnections = [];
+            showView('project-list-view');
+            renderProjectList();
+        }
+
+        document.getElementById('create-project-btn').onclick = () => {
+            const input = document.getElementById('new-project-name');
+            const projectName = input.value.trim();
+            if (projectName) {
+                const newId = 'proj_' + Date.now();
+                localData.projects[newId] = {
+                    id: newId,
+                    name: projectName,
+                    createdAt: new Date(),
+                    nodes: {},
+                    connections: []
+                };
+                input.value = '';
+                renderProjectList();
+            }
+        };
+
+        function deleteProject(projectId) {
+            delete localData.projects[projectId];
+            renderProjectList();
+        }
+
+        function loadProject(projectId, projectName) {
+            currentProjectId = projectId;
+            currentProjectName = projectName;
+            
+            const projectData = localData.projects[projectId];
+            allProjectNodes = projectData.nodes;
+            allProjectConnections = projectData.connections;
+
+            document.getElementById('project-title-in-tree').textContent = currentProjectName;
+            showView('quest-map-view');
+            initializeProjectData();
+        }
+
+        function initializeProjectData() {
+            loadingIndicator.style.display = 'flex';
+            currentParentId = 'root';
+            renderDirectoryTree();
+            renderCanvas();
+            drawAllConnections();
+            loadingIndicator.style.display = 'none';
+        }
+        
+        function renderCanvas() {
+            questMap.querySelectorAll('.quest-node, .image-node').forEach(n => n.remove());
+            visibleNodes = Object.values(allProjectNodes).filter(node => node.parentId === currentParentId);
+            visibleNodes.forEach(nodeData => createOrUpdateNodeElement(nodeData));
+            drawAllConnections();
+        }
+
+        function renderDirectoryTree() {
+            const tree = document.getElementById('directory-tree');
+            tree.innerHTML = '';
+            const children = Object.values(allProjectNodes).filter(node => node.parentId === 'root');
+            children.sort((a, b) => (a.type === 'image' ? 1 : -1) || a.title.localeCompare(b.title))
+                    .forEach(child => buildTree(child, tree, 0));
+        }
+
+        function buildTree(node, parentElement, depth) {
+            const li = document.createElement('li');
+            li.style.paddingLeft = `${depth * 1.5}rem`;
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'tree-item';
+            if (node.id === currentParentId) { itemDiv.classList.add('active'); }
+            
+            const projectTitleEl = document.getElementById('project-title-in-tree');
+            if (currentParentId === 'root') {
+                projectTitleEl.classList.add('active');
+            } else {
+                projectTitleEl.classList.remove('active');
+            }
+            
+            if (node.type !== 'image') {
+                itemDiv.onclick = () => { currentParentId = node.id; renderCanvas(); renderDirectoryTree(); };
+            }
+
+            const children = Object.values(allProjectNodes).filter(n => n.parentId === node.id);
+            const icon = document.createElement('span');
+            if (node.type === 'image') {
+                icon.innerHTML = '🖼️';
+            } else {
+                const hasChapterChildren = children.some(c => c.type !== 'image');
+                icon.innerHTML = hasChapterChildren ? '📁' : '📄';
+            }
+            icon.className = 'mr-2';
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = node.title || 'Image';
+            
+            itemDiv.appendChild(icon); itemDiv.appendChild(nameSpan);
+            li.appendChild(itemDiv); parentElement.appendChild(li);
+            
+            if (node.type !== 'image' && children.length > 0) {
+                const ul = document.createElement('ul'); li.appendChild(ul);
+                children.sort((a, b) => (a.type === 'image' ? 1 : -1) || a.title.localeCompare(b.title))
+                        .forEach(child => buildTree(child, ul, depth + 1));
+            }
+        }
+
+        document.getElementById('project-title-in-tree').onclick = () => {
+            currentParentId = 'root'; renderCanvas(); renderDirectoryTree();
+        };
+        
+        function createOrUpdateNodeElement(nodeData) {
+            let nodeEl = document.getElementById(nodeData.id);
+            if (nodeEl) nodeEl.remove();
+
+            if (nodeData.type === 'image') {
+                nodeEl = document.createElement('div');
+                nodeEl.id = nodeData.id;
+                nodeEl.className = 'image-node rounded-lg shadow-lg';
+                nodeEl.style.width = `${nodeData.width || 200}px`;
+                nodeEl.style.height = `${nodeData.height || 150}px`;
+
+                if (nodeData.imageUrl) {
+                    const img = document.createElement('img');
+                    img.src = nodeData.imageUrl;
+                    img.onerror = () => { img.src = 'https://placehold.co/200x150/2d3748/e2e8f0?text=Invalid+Image'; };
+                    nodeEl.appendChild(img);
+                } else {
+                    const placeholderBtn = document.createElement('button');
+                    placeholderBtn.textContent = '+';
+                    placeholderBtn.className = 'image-placeholder-btn';
+                    placeholderBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        const newUrl = prompt("이미지 URL을 입력하세요:");
+                        if (newUrl) {
+                            allProjectNodes[nodeData.id].imageUrl = newUrl;
+                            allProjectNodes[nodeData.id].title = newUrl.split('/').pop();
+                            renderCanvas();
+                            renderDirectoryTree();
+                        }
+                    };
+                    nodeEl.appendChild(placeholderBtn);
+                }
+            } else { // Chapter node
+                nodeEl = document.createElement('div');
+                nodeEl.id = nodeData.id;
+                nodeEl.className = 'quest-node w-40 h-24 rounded-lg flex items-center justify-center text-center p-2 shadow-lg';
+                const titleEl = document.createElement('p');
+                titleEl.className = 'font-bold pointer-events-none';
+                titleEl.textContent = nodeData.title || '새 챕터';
+                nodeEl.appendChild(titleEl);
+                nodeEl.addEventListener('dblclick', () => { currentParentId = nodeData.id; renderCanvas(); renderDirectoryTree(); });
+            }
+
+            const controlsEl = document.createElement('div');
+            controlsEl.className = 'node-controls';
+            const editBtn = document.createElement('button');
+            editBtn.className = 'node-btn edit';
+            editBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>`;
+            editBtn.onclick = (e) => { 
+                e.stopPropagation(); 
+                if (nodeData.type === 'image') {
+                    const newUrl = prompt("새 이미지 URL을 입력하세요:", nodeData.imageUrl);
+                    if (newUrl) {
+                        allProjectNodes[nodeData.id].imageUrl = newUrl;
+                        allProjectNodes[nodeData.id].title = newUrl.split('/').pop();
+                        renderCanvas();
+                        renderDirectoryTree();
+                    }
+                } else {
+                    openModal(nodeData.id); 
+                }
+            };
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'node-btn delete';
+            deleteBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+            deleteBtn.onclick = (e) => { e.stopPropagation(); showConfirm('정말로 삭제하시겠습니까?', () => deleteNodeRecursive(nodeData.id)); };
+            controlsEl.appendChild(editBtn); controlsEl.appendChild(deleteBtn);
+            nodeEl.appendChild(controlsEl);
+            questMap.appendChild(nodeEl);
+            makeInteractive(nodeEl);
+            nodeEl.style.left = `${nodeData.x}px`;
+            nodeEl.style.top = `${nodeData.y}px`;
+        }
+        
+        function makeInteractive(element) {
+             let isDragging = false, startX, startY, initialMouseX, initialMouseY;
+             const dragThreshold = 5;
+             element.onmousedown = (e) => {
+                if (e.target.classList.contains('image-placeholder-btn')) return;
+                if (e.button === 2) return; 
+                e.preventDefault();
+
+                startX = element.offsetLeft; startY = element.offsetTop;
+                initialMouseX = e.clientX; initialMouseY = e.clientY;
+                isDragging = false;
+                document.onmousemove = onMouseMove; document.onmouseup = onMouseUp;
+
+                if (allProjectNodes[element.id]?.type !== 'image') {
+                    longPressTimer = setTimeout(() => { if (!isDragging) startNodeConnection(element.id); }, LONG_PRESS_DURATION);
+                }
+             };
+             const onMouseMove = (e) => {
+                const dx = e.clientX-initialMouseX, dy = e.clientY-initialMouseY;
+                if (!isDragging && (Math.abs(dx)>dragThreshold || Math.abs(dy)>dragThreshold)) {
+                    isDragging = true; clearTimeout(longPressTimer);
+                    element.style.transition = 'none'; element.style.zIndex = '11';
+                    if (selectedNodeId) { document.getElementById(selectedNodeId)?.classList.remove('selected'); selectedNodeId = null; }
+                }
+                if (isDragging) { element.style.left = (startX+dx)+'px'; element.style.top = (startY+dy)+'px'; drawAllConnections(); }
+             };
+             const onMouseUp = () => {
+                clearTimeout(longPressTimer); document.onmousemove = null; document.onmouseup = null;
+                if (isDragging) {
+                    element.style.transition='all .2s ease'; element.style.zIndex='10';
+                    allProjectNodes[element.id].x = element.offsetLeft;
+                    allProjectNodes[element.id].y = element.offsetTop;
+                } else { handleNodeClick(element.id); }
+             };
+        }
+        
+        function startNodeConnection(nodeId) {
+            const clickedNodeEl = document.getElementById(nodeId);
+             if (!clickedNodeEl) return;
+            if (selectedNodeId === nodeId) {
+                selectedNodeId = null; clickedNodeEl.classList.remove('selected');
+            } else {
+                if (selectedNodeId) { document.getElementById(selectedNodeId)?.classList.remove('selected'); }
+                selectedNodeId = nodeId; clickedNodeEl.classList.add('selected');
+            }
+        }
+
+        function handleNodeClick(nodeId) {
+            const targetNode = allProjectNodes[nodeId];
+            if (selectedNodeId && selectedNodeId !== nodeId && targetNode?.type !== 'image') {
+                const previouslySelectedNodeEl = document.getElementById(selectedNodeId);
+                const connectionExists = allProjectConnections.some(c => c.from === selectedNodeId && c.to === nodeId);
+                if (!connectionExists) {
+                    const newConnection = { id: 'conn_' + Date.now(), from: selectedNodeId, to: nodeId };
+                    allProjectConnections.push(newConnection);
+                    drawAllConnections();
+                }
+                selectedNodeId = null;
+                previouslySelectedNodeEl?.classList.remove('selected');
+            }
+        }
+        
+        function drawAllConnections() {
+            connectorSvg.innerHTML = connectorSvg.querySelector('defs').outerHTML; // Clear lines but keep defs
+            const processedConnections = new Set();
+            const visibleNodeIds = visibleNodes.map(n => n.id);
+            const connectionsToDraw = allProjectConnections.filter(c => visibleNodeIds.includes(c.from) && visibleNodeIds.includes(c.to));
+            
+            connectionsToDraw.forEach(conn => {
+                if (processedConnections.has(conn.id)) return;
+                const fromNode=document.getElementById(conn.from), toNode=document.getElementById(conn.to);
+                if (!fromNode || !toNode) return;
+                const reverseConn = connectionsToDraw.find(c => c.from===conn.to && c.to===conn.from);
+                if (reverseConn) {
+                    processedConnections.add(conn.id); processedConnections.add(reverseConn.id);
+                    const fromCenter=getElementVisualCenter(fromNode), toCenter=getElementVisualCenter(toNode);
+                    const dx=toCenter.x-fromCenter.x, dy=toCenter.y-fromCenter.y; const dist=Math.sqrt(dx*dx+dy*dy);
+                    if (dist===0) return; const offset=8; const perpDx=-dy/dist, perpDy=dx/dist;
+                    const p1=calculateArrowPoints({x:fromCenter.x+perpDx*offset,y:fromCenter.y+perpDy*offset},{x:toCenter.x+perpDx*offset,y:toCenter.y+perpDy*offset},toNode);
+                    createLineElement(p1,conn);
+                    const p2=calculateArrowPoints({x:toCenter.x-perpDx*offset,y:toCenter.y-perpDy*offset},{x:fromCenter.x-perpDx*offset,y:fromCenter.y-perpDy*offset},fromNode);
+                    createLineElement(p2,reverseConn);
+                } else {
+                    processedConnections.add(conn.id);
+                    const fromCenter=getElementVisualCenter(fromNode), toCenter=getElementVisualCenter(toNode);
+                    createLineElement(calculateArrowPoints(fromCenter,toCenter,toNode),conn);
+                }
+            });
+        }
+        
+        function getElementVisualCenter(element){let x=element.offsetLeft+element.offsetWidth/2;let y=element.offsetTop+element.offsetHeight/2;return {x,y};}
+        function calculateArrowPoints(startPoint,endPoint,targetNode){const dx=endPoint.x-startPoint.x,dy=endPoint.y-startPoint.y;const dist=Math.sqrt(dx*dx+dy*dy);if(dist<1)return{x1:startPoint.x,y1:startPoint.y,x2:startPoint.x,y2:startPoint.y};const nodeWidth=targetNode.offsetWidth,nodeHeight=targetNode.offsetHeight;const angle=Math.atan2(dy,dx);const absCos=Math.abs(Math.cos(angle)),absSin=Math.abs(Math.sin(angle));let magnitude=(nodeWidth/2*absSin<=nodeHeight/2*absCos)?nodeWidth/2/absCos:nodeHeight/2/absSin;const finalX=endPoint.x-Math.cos(angle)*magnitude,finalY=endPoint.y-Math.sin(angle)*magnitude;return{x1:startPoint.x,y1:startPoint.y,x2:finalX,y2:finalY};}
+        
+        function createLineElement(points,connectionData){
+            const line=document.createElementNS('http://www.w3.org/2000/svg','line');
+            line.setAttribute('x1',points.x1); line.setAttribute('y1',points.y1);
+            line.setAttribute('x2',points.x2); line.setAttribute('y2',points.y2);
+            line.classList.add('connector-line'); line.dataset.id=connectionData.id;
+            line.addEventListener('click',(event)=>{
+                event.stopPropagation();
+                showConfirm('이 연결을 삭제하시겠습니까?', () => {
+                    allProjectConnections = allProjectConnections.filter(c => c.id !== connectionData.id);
+                    drawAllConnections();
+                });
+            });
+            connectorSvg.appendChild(line);
+        }
+
+        function openModal(nodeId){
+            const nodeData=allProjectNodes[nodeId];
+            if(!nodeData)return;
+            const modal=document.getElementById('modal-template');
+            modal.querySelector('#modal-title').value=nodeData.title;
+            modal.querySelector('#qdd-content textarea').value=nodeData.qdd||'';
+            modal.querySelector('#intent-content textarea').value=nodeData.intent||'';
+            modal.querySelector('#scenario-content textarea').value=nodeData.scenario||'';
+            modal.dataset.activeNodeId=nodeId;
+            modal.classList.remove('hidden');
+            setTimeout(()=>{modal.classList.remove('opacity-0');modal.querySelector('.modal-content').classList.remove('scale-95');},10);
+        }
+
+        function closeModal(){
+            const modal=document.getElementById('modal-template');
+            modal.classList.add('opacity-0');
+            modal.querySelector('.modal-content').classList.add('scale-95');
+            setTimeout(()=>{modal.classList.add('hidden');modal.dataset.activeNodeId='';},300);
+        }
+
+        document.querySelector('.close-modal').addEventListener('click',closeModal);
+        
+        document.getElementById('save-modal-btn').addEventListener('click', () => {
+            const modal=document.getElementById('modal-template');
+            const nodeId=modal.dataset.activeNodeId;
+            if(!nodeId) return;
+            
+            allProjectNodes[nodeId].title = modal.querySelector('#modal-title').value;
+            allProjectNodes[nodeId].qdd = modal.querySelector('#qdd-content textarea').value;
+            allProjectNodes[nodeId].intent = modal.querySelector('#intent-content textarea').value;
+            allProjectNodes[nodeId].scenario = modal.querySelector('#scenario-content textarea').value;
+            
+            closeModal();
+            renderCanvas();
+            renderDirectoryTree();
+        });
+
+        function deleteNodeRecursive(nodeId) {
+            const children = Object.values(allProjectNodes).filter(n => n.parentId === nodeId);
+            children.forEach(child => deleteNodeRecursive(child.id));
+            
+            allProjectConnections = allProjectConnections.filter(c => c.from !== nodeId && c.to !== nodeId);
+            delete allProjectNodes[nodeId];
+
+            if (document.getElementById('modal-template').dataset.activeNodeId === nodeId) {
+                closeModal();
+            }
+            renderCanvas();
+            renderDirectoryTree();
+            drawAllConnections();
+        }
+
+        document.getElementById('delete-node-btn').addEventListener('click',()=>{
+            const nodeId=document.getElementById('modal-template').dataset.activeNodeId;
+            if(nodeId){
+                showConfirm('정말로 이 챕터를 삭제하시겠습니까?',()=>deleteNodeRecursive(nodeId));
+            }
+        });
+
+        document.querySelectorAll('.tab-button').forEach(button=>{button.addEventListener('click',()=>{const tabId=button.dataset.tab;document.querySelectorAll('.tab-content').forEach(c=>c.classList.add('hidden'));document.querySelectorAll('.tab-button').forEach(b=>b.classList.remove('active'));document.getElementById(`${tabId}-content`).classList.remove('hidden');button.classList.add('active');});});
+        
+        questMap.addEventListener('contextmenu', (e) => {
+            if (e.target.closest('.quest-node') || e.target.closest('.image-node') || e.target.closest('.connector-line')) return;
+            e.preventDefault(); menuTargetX = e.clientX; menuTargetY = e.clientY;
+            const contextMenu = document.getElementById('context-menu');
+            contextMenu.style.top = `${e.clientY}px`; contextMenu.style.left = `${e.clientX}px`;
+            contextMenu.classList.remove('hidden');
+        });
+
+        document.getElementById('context-create-chapter').addEventListener('click', () => {
+            const nodeWidth=160, nodeHeight=96;
+            const newId = 'node_' + Date.now();
+            const newNode = { 
+                id: newId,
+                title: '새 챕터', 
+                x: menuTargetX - nodeWidth / 2, 
+                y: menuTargetY - nodeHeight / 2, 
+                type: 'chapter', 
+                parentId: currentParentId 
+            };
+            allProjectNodes[newId] = newNode;
+            renderCanvas();
+            renderDirectoryTree();
+        });
+
+        document.getElementById('context-add-image').addEventListener('click', () => {
+             const nodeWidth=200, nodeHeight=150;
+             const newId = 'node_' + Date.now();
+             const newNode = { 
+                id: newId,
+                title: 'New Image', 
+                imageUrl: null, 
+                x: menuTargetX - nodeWidth / 2, 
+                y: menuTargetY - nodeHeight / 2, 
+                width: nodeWidth, 
+                height: nodeHeight, 
+                type: 'image', 
+                parentId: currentParentId 
+            };
+             allProjectNodes[newId] = newNode;
+             renderCanvas();
+             renderDirectoryTree();
+        });
+
+        window.addEventListener('click', (e) => {
+            document.getElementById('context-menu').classList.add('hidden');
+            if (e.target.closest('#quest-map-container') && !e.target.closest('.quest-node') && !e.target.closest('.image-node') && selectedNodeId) {
+                document.getElementById(selectedNodeId)?.classList.remove('selected'); selectedNodeId = null;
+            }
+        });
+
+        document.getElementById('back-to-projects').onclick = showProjectListView;
+
+        const resizer = document.getElementById('panel-resizer');
+        const panel = document.getElementById('directory-tree-panel');
+        resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            document.addEventListener('mousemove', resizePanel);
+            document.addEventListener('mouseup', () => { document.removeEventListener('mousemove', resizePanel); });
+        });
+        function resizePanel(e) {
+            const newWidth = window.innerWidth - e.clientX;
+            if (newWidth > 200 && newWidth < 500) { panel.style.width = `${newWidth}px`; }
+        }
+        
+        function main() {
+            showProjectListView();
+        }
+        main();
+    </script>
+</body>
+</html>
